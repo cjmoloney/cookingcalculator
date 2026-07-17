@@ -304,7 +304,7 @@ export default function Home() {
           </svg>
           <h1>Plan my cook</h1>
         </div>
-        <p className="tagline">Work backwards from your eating time to a full cooking runsheet</p>
+        <p className="tagline">What time are we eating? What time do I put this on?</p>
       </header>
 
       <main>
