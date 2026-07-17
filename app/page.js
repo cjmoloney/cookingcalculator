@@ -1,0 +1,450 @@
+"use client";
+
+import { useState, useEffect, useRef, useCallback } from "react";
+import { matchDish, suggestionsFor, genericSteps } from "../lib/recipes";
+import { todayISO, formatTime, buildTimeline } from "../lib/time";
+
+const STORAGE_KEY = "dinnerCountdownState_v2";
+
+function uid() {
+  if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+function buildDishSteps(templateSteps) {
+  return templateSteps.map((s) => ({
+    id: uid(),
+    label: s.label,
+    offset: s.offset ?? s.offsetMinutes ?? 0,
+    done: false
+  }));
+}
+
+async function fetchAiSteps(query) {
+  const res = await fetch("/api/parse-dish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.error || "AI request failed");
+  }
+  return data.steps;
+}
+
+export default function Home() {
+  const [hydrated, setHydrated] = useState(false);
+  const [mealDate, setMealDate] = useState("");
+  const [mealTime, setMealTime] = useState("19:00");
+  const [dishes, setDishes] = useState([]);
+  const [dishInput, setDishInput] = useState("");
+  const [suggestions, setSuggestions] = useState([]);
+  const [now, setNow] = useState(new Date());
+  const [micSupported, setMicSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef(null);
+
+  // ---------- Load / save state ----------
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setMealDate(parsed.mealDate || todayISO());
+        setMealTime(parsed.mealTime || "19:00");
+        setDishes(Array.isArray(parsed.dishes) ? parsed.dishes : []);
+      } else {
+        setMealDate(todayISO());
+      }
+    } catch {
+      setMealDate(todayISO());
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mealDate, mealTime, dishes }));
+  }, [mealDate, mealTime, dishes, hydrated]);
+
+  // ---------- Live clock for past/next highlighting ----------
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(t);
+  }, []);
+
+  // ---------- Voice input ----------
+  useEffect(() => {
+    const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      setMicSupported(false);
+      return;
+    }
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (e) => {
+      const transcript = e.results[0][0].transcript;
+      setDishInput(transcript);
+      setSuggestions(suggestionsFor(transcript));
+    };
+    recognition.onend = () => setListening(false);
+    recognition.onerror = () => setListening(false);
+    recognitionRef.current = recognition;
+    setMicSupported(true);
+  }, []);
+
+  const toggleMic = () => {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    if (listening) {
+      recognition.stop();
+      return;
+    }
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      // recognition already running
+    }
+  };
+
+  // ---------- Add dish flow ----------
+  const applyAiResult = useCallback((dishId, aiSteps) => {
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId
+          ? { ...d, status: "ready", aiGenerated: true, estimated: false, aiError: null, steps: buildDishSteps(aiSteps) }
+          : d
+      )
+    );
+  }, []);
+
+  const applyAiFailure = useCallback((dishId, message, fallbackName) => {
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId
+          ? {
+              ...d,
+              status: "ready",
+              aiGenerated: false,
+              estimated: true,
+              aiError: message,
+              steps: d.steps.length ? d.steps : buildDishSteps(genericSteps(fallbackName))
+            }
+          : d
+      )
+    );
+  }, []);
+
+  const addDish = useCallback(async () => {
+    const query = dishInput.trim();
+    if (!query) return;
+    setDishInput("");
+    setSuggestions([]);
+
+    const matched = matchDish(query);
+    if (matched) {
+      setDishes((prev) => [
+        ...prev,
+        {
+          id: uid(),
+          name: matched.name,
+          course: matched.course,
+          status: "ready",
+          estimated: false,
+          aiGenerated: false,
+          aiError: null,
+          steps: buildDishSteps(matched.steps)
+        }
+      ]);
+      return;
+    }
+
+    const tempId = uid();
+    setDishes((prev) => [
+      ...prev,
+      { id: tempId, name: query, course: "Custom", status: "loading", estimated: false, aiGenerated: false, aiError: null, steps: [] }
+    ]);
+
+    try {
+      const aiSteps = await fetchAiSteps(query);
+      applyAiResult(tempId, aiSteps);
+    } catch (err) {
+      applyAiFailure(tempId, err.message, query);
+    }
+  }, [dishInput, applyAiResult, applyAiFailure]);
+
+  const regenerateWithAi = useCallback(
+    async (dishId, dishName) => {
+      setDishes((prev) => prev.map((d) => (d.id === dishId ? { ...d, status: "loading" } : d)));
+      try {
+        const aiSteps = await fetchAiSteps(dishName);
+        applyAiResult(dishId, aiSteps);
+      } catch (err) {
+        applyAiFailure(dishId, err.message, dishName);
+      }
+    },
+    [applyAiResult, applyAiFailure]
+  );
+
+  const removeDish = (dishId) => setDishes((prev) => prev.filter((d) => d.id !== dishId));
+
+  const removeStep = (dishId, stepId) =>
+    setDishes((prev) =>
+      prev.map((d) => (d.id === dishId ? { ...d, steps: d.steps.filter((s) => s.id !== stepId) } : d))
+    );
+
+  const addStep = (dishId) =>
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId ? { ...d, steps: [...d.steps, { id: uid(), label: "New step", offset: 30, done: false }] } : d
+      )
+    );
+
+  const updateStepLabel = (dishId, stepId, label) =>
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId ? { ...d, steps: d.steps.map((s) => (s.id === stepId ? { ...s, label } : s)) } : d
+      )
+    );
+
+  const updateStepOffset = (dishId, stepId, offset) =>
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId ? { ...d, steps: d.steps.map((s) => (s.id === stepId ? { ...s, offset } : s)) } : d
+      )
+    );
+
+  const toggleStepDone = (dishId, stepId, done) =>
+    setDishes((prev) =>
+      prev.map((d) =>
+        d.id === dishId ? { ...d, steps: d.steps.map((s) => (s.id === stepId ? { ...s, done } : s)) } : d
+      )
+    );
+
+  const resetAll = () => {
+    if (!confirm("Clear all dishes and reset the meal time?")) return;
+    setMealDate(todayISO());
+    setMealTime("19:00");
+    setDishes([]);
+  };
+
+  const timelineGroups = buildTimeline(dishes, mealDate, mealTime, now);
+
+  return (
+    <>
+      <header className="app-header">
+        <h1>🍽️ Dinner Countdown</h1>
+        <p className="tagline">Work backwards from your eating time to a full cooking runsheet</p>
+      </header>
+
+      <main>
+        <section className="card">
+          <h2>When do you want to eat?</h2>
+          <div className="meal-row">
+            <div>
+              <label htmlFor="mealDate">Date</label>
+              <input
+                type="date"
+                id="mealDate"
+                value={mealDate}
+                onChange={(e) => setMealDate(e.target.value || todayISO())}
+              />
+            </div>
+            <div>
+              <label htmlFor="mealTime">Time</label>
+              <input
+                type="time"
+                id="mealTime"
+                value={mealTime}
+                onChange={(e) => setMealTime(e.target.value || "19:00")}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="card editor-section">
+          <h2>Add a dish</h2>
+          <div className="add-row-free">
+            <div className="input-with-mic">
+              <input
+                type="text"
+                placeholder="e.g. roast lamb, apple pie, green salad..."
+                autoComplete="off"
+                value={dishInput}
+                onChange={(e) => {
+                  setDishInput(e.target.value);
+                  setSuggestions(suggestionsFor(e.target.value));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addDish();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className={`mic-btn${listening ? " listening" : ""}`}
+                onClick={toggleMic}
+                disabled={!micSupported}
+                title={micSupported ? "Speak dish name" : "Voice input isn't supported in this browser"}
+              >
+                🎤
+              </button>
+            </div>
+            <button className="btn-primary" onClick={addDish}>
+              Add
+            </button>
+          </div>
+
+          {suggestions.length > 0 && (
+            <ul className="suggestions">
+              {suggestions.map((d) => (
+                <li
+                  key={d.name}
+                  onClick={() => {
+                    setDishInput(d.name);
+                    setSuggestions([]);
+                  }}
+                >
+                  {d.name}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {!micSupported && hydrated && (
+            <p className="small-note">Voice input isn&rsquo;t supported in this browser — try Chrome (Android/desktop) or Safari on iOS 14.5+.</p>
+          )}
+          <p className="small-note">
+            Type or say a dish. Known dishes get matched instantly; anything else is sent to Claude to generate a
+            timeline, editable afterwards.
+          </p>
+        </section>
+
+        <section className="card editor-section">
+          <h2>Your dishes</h2>
+          <div>
+            {dishes.length === 0 && <div className="empty-state">No dishes added yet. Add one above to get started.</div>}
+            {dishes.map((dish) => (
+              <div className="dish-card" key={dish.id}>
+                <div className="dish-card-head">
+                  <div>
+                    <div className="dish-course-tag">{dish.course}</div>
+                    <h3>
+                      {dish.name}
+                      {dish.estimated && <span className="badge badge-estimated">Estimated</span>}
+                      {dish.aiGenerated && <span className="badge badge-ai">AI generated</span>}
+                    </h3>
+                  </div>
+                  <div className="dish-card-actions">
+                    <button className="btn-danger-ghost" onClick={() => removeDish(dish.id)}>
+                      Remove dish
+                    </button>
+                    {dish.status !== "loading" && (
+                      <button className="btn-ghost" onClick={() => regenerateWithAi(dish.id, dish.name)}>
+                        ✨ Ask AI for steps
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {dish.status === "loading" ? (
+                  <div className="loading-row">
+                    <span className="spinner" />
+                    Asking AI for steps...
+                  </div>
+                ) : (
+                  <>
+                    {dish.steps.map((step) => (
+                      <div className="step-row" key={step.id}>
+                        <input
+                          type="text"
+                          value={step.label}
+                          onChange={(e) => updateStepLabel(dish.id, step.id, e.target.value)}
+                        />
+                        <div className="step-offset-wrap">
+                          <input
+                            type="number"
+                            min="0"
+                            value={step.offset}
+                            onChange={(e) => {
+                              const v = parseInt(e.target.value, 10);
+                              updateStepOffset(dish.id, step.id, isNaN(v) ? 0 : Math.max(0, v));
+                            }}
+                          />
+                          <span>min before</span>
+                        </div>
+                        <button className="btn-danger-ghost" title="Remove step" onClick={() => removeStep(dish.id, step.id)}>
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <button className="btn-ghost" style={{ marginTop: 6 }} onClick={() => addStep(dish.id)}>
+                      + Add step
+                    </button>
+                    {dish.aiError && <p className="error-note">Couldn&rsquo;t reach AI: {dish.aiError}. Showing placeholder steps instead.</p>}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Cooking timeline</h2>
+          {timelineGroups.length === 0 ? (
+            <div className="empty-state">Your step-by-step runsheet will appear here once you add dishes.</div>
+          ) : (
+            <ul className="timeline">
+              {timelineGroups.map((group) => (
+                <li key={group.timeKey}>
+                  <div className="timeline-time">
+                    <span className={group.isServeTime ? "serve-marker" : ""}>
+                      {formatTime(group.time)}
+                      {group.isServeTime ? " — Serve!" : ""}
+                    </span>
+                    {group.tag && <span className="day-tag">{group.tag}</span>}
+                  </div>
+                  <ul className="timeline" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                    {group.items.map((item) => {
+                      let className = "timeline-item";
+                      if (item.step.done) className += " done";
+                      else if (item.isPast) className += " past";
+                      if (item.isNextUp) className += " now-next";
+                      return (
+                        <li className={className} key={item.step.id}>
+                          <input
+                            type="checkbox"
+                            checked={!!item.step.done}
+                            onChange={(e) => toggleStepDone(item.dishId, item.step.id, e.target.checked)}
+                          />
+                          <div className="step-text">
+                            <span className="step-label">{item.step.label}</span>
+                            <span className="dish-label">{item.dishName}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="footer-actions no-print">
+            <button className="btn-secondary" onClick={() => window.print()}>
+              🖨️ Print runsheet
+            </button>
+            <button className="btn-ghost" onClick={resetAll}>
+              Reset everything
+            </button>
+          </div>
+        </section>
+      </main>
+    </>
+  );
+}
