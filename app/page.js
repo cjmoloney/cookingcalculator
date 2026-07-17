@@ -30,8 +30,23 @@ async function fetchAiSteps(query) {
   if (!res.ok || data.error) {
     throw new Error(data.error || "AI request failed");
   }
-  return data.steps;
+  return { steps: data.steps };
 }
+
+async function fetchAiStepsFromUrl(url) {
+  const res = await fetch("/api/parse-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.error || "AI request failed");
+  }
+  return { steps: data.steps, name: data.name };
+}
+
+const URL_PATTERN = /^https?:\/\/\S+$/i;
 
 export default function Home() {
   const [hydrated, setHydrated] = useState(false);
@@ -112,11 +127,19 @@ export default function Home() {
   };
 
   // ---------- Add dish flow ----------
-  const applyAiResult = useCallback((dishId, aiSteps) => {
+  const applyAiResult = useCallback((dishId, { steps, name }) => {
     setDishes((prev) =>
       prev.map((d) =>
         d.id === dishId
-          ? { ...d, status: "ready", aiGenerated: true, estimated: false, aiError: null, steps: buildDishSteps(aiSteps) }
+          ? {
+              ...d,
+              name: name || d.name,
+              status: "ready",
+              aiGenerated: true,
+              estimated: false,
+              aiError: null,
+              steps: buildDishSteps(steps)
+            }
           : d
       )
     );
@@ -145,6 +168,31 @@ export default function Home() {
     setDishInput("");
     setSuggestions([]);
 
+    if (URL_PATTERN.test(query)) {
+      const tempId = uid();
+      setDishes((prev) => [
+        ...prev,
+        {
+          id: tempId,
+          name: query,
+          course: "Custom",
+          status: "loading",
+          estimated: false,
+          aiGenerated: false,
+          aiError: null,
+          sourceUrl: query,
+          steps: []
+        }
+      ]);
+      try {
+        const result = await fetchAiStepsFromUrl(query);
+        applyAiResult(tempId, result);
+      } catch (err) {
+        applyAiFailure(tempId, err.message, query);
+      }
+      return;
+    }
+
     const matched = matchDish(query);
     if (matched) {
       setDishes((prev) => [
@@ -157,6 +205,7 @@ export default function Home() {
           estimated: false,
           aiGenerated: false,
           aiError: null,
+          sourceUrl: null,
           steps: buildDishSteps(matched.steps)
         }
       ]);
@@ -166,25 +215,25 @@ export default function Home() {
     const tempId = uid();
     setDishes((prev) => [
       ...prev,
-      { id: tempId, name: query, course: "Custom", status: "loading", estimated: false, aiGenerated: false, aiError: null, steps: [] }
+      { id: tempId, name: query, course: "Custom", status: "loading", estimated: false, aiGenerated: false, aiError: null, sourceUrl: null, steps: [] }
     ]);
 
     try {
-      const aiSteps = await fetchAiSteps(query);
-      applyAiResult(tempId, aiSteps);
+      const result = await fetchAiSteps(query);
+      applyAiResult(tempId, result);
     } catch (err) {
       applyAiFailure(tempId, err.message, query);
     }
   }, [dishInput, applyAiResult, applyAiFailure]);
 
   const regenerateWithAi = useCallback(
-    async (dishId, dishName) => {
-      setDishes((prev) => prev.map((d) => (d.id === dishId ? { ...d, status: "loading" } : d)));
+    async (dish) => {
+      setDishes((prev) => prev.map((d) => (d.id === dish.id ? { ...d, status: "loading" } : d)));
       try {
-        const aiSteps = await fetchAiSteps(dishName);
-        applyAiResult(dishId, aiSteps);
+        const result = dish.sourceUrl ? await fetchAiStepsFromUrl(dish.sourceUrl) : await fetchAiSteps(dish.name);
+        applyAiResult(dish.id, result);
       } catch (err) {
-        applyAiFailure(dishId, err.message, dishName);
+        applyAiFailure(dish.id, err.message, dish.name);
       }
     },
     [applyAiResult, applyAiFailure]
@@ -272,7 +321,7 @@ export default function Home() {
             <div className="input-with-mic">
               <input
                 type="text"
-                placeholder="e.g. roast lamb, apple pie, green salad..."
+                placeholder="e.g. roast lamb, apple pie, or paste a recipe link..."
                 autoComplete="off"
                 value={dishInput}
                 onChange={(e) => {
@@ -321,8 +370,8 @@ export default function Home() {
             <p className="small-note">Voice input isn&rsquo;t supported in this browser — try Chrome (Android/desktop) or Safari on iOS 14.5+.</p>
           )}
           <p className="small-note">
-            Type or say a dish. Known dishes get matched instantly; anything else is sent to Claude to generate a
-            timeline, editable afterwards.
+            Type or say a dish, or paste a link to a recipe page. Known dishes get matched instantly; anything else
+            (including recipe links) is sent to Claude to generate a timeline, editable afterwards.
           </p>
         </section>
 
@@ -340,13 +389,18 @@ export default function Home() {
                       {dish.estimated && <span className="badge badge-estimated">Estimated</span>}
                       {dish.aiGenerated && <span className="badge badge-ai">AI generated</span>}
                     </h3>
+                    {dish.sourceUrl && (
+                      <a className="source-link" href={dish.sourceUrl} target="_blank" rel="noopener noreferrer">
+                        🔗 View original recipe
+                      </a>
+                    )}
                   </div>
                   <div className="dish-card-actions">
                     <button className="btn-danger-ghost" onClick={() => removeDish(dish.id)}>
                       Remove dish
                     </button>
                     {dish.status !== "loading" && (
-                      <button className="btn-ghost" onClick={() => regenerateWithAi(dish.id, dish.name)}>
+                      <button className="btn-ghost" onClick={() => regenerateWithAi(dish)}>
                         ✨ Ask AI for steps
                       </button>
                     )}
@@ -356,7 +410,7 @@ export default function Home() {
                 {dish.status === "loading" ? (
                   <div className="loading-row">
                     <span className="spinner" />
-                    Asking AI for steps...
+                    {dish.sourceUrl ? "Reading recipe & asking AI..." : "Asking AI for steps..."}
                   </div>
                 ) : (
                   <>

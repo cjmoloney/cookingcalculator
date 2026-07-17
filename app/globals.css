@@ -300,6 +300,18 @@ button:active {
   margin-bottom: 2px;
 }
 
+.source-link {
+  display: inline-block;
+  font-size: 0.76rem;
+  color: var(--sage-dark);
+  text-decoration: none;
+  margin-top: 2px;
+  font-weight: 600;
+}
+.source-link:hover {
+  text-decoration: underline;
+}
+
 .badge {
   display: inline-block;
   font-size: 0.62rem;
