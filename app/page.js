@@ -286,7 +286,24 @@ export default function Home() {
   return (
     <>
       <header className="app-header">
-        <h1>Plan my cook</h1>
+        <div className="logo">
+          <svg
+            className="logo-icon"
+            viewBox="0 0 48 48"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <path d="M19 6H29" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <path d="M24 6V10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <path d="M9 13L12.5 16" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M39 13L35.5 16" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            <circle cx="24" cy="27" r="15" stroke="currentColor" strokeWidth="3" />
+            <path d="M24 27L24 19" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <path d="M24 27L29.5 30" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+          </svg>
+          <h1>Plan my cook</h1>
+        </div>
         <p className="tagline">Work backwards from your eating time to a full cooking runsheet</p>
       </header>
 
@@ -493,8 +510,8 @@ export default function Home() {
             <button className="btn-secondary" onClick={() => window.print()}>
               🖨️ Print runsheet
             </button>
-            <button className="btn-ghost" onClick={resetAll}>
-              Reset everything
+            <button className="btn-secondary" onClick={resetAll}>
+              Reset
             </button>
           </div>
         </section>
