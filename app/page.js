@@ -286,7 +286,7 @@ export default function Home() {
   return (
     <>
       <header className="app-header">
-        <h1>🍽️ Dinner Countdown</h1>
+        <h1>Plan my cook</h1>
         <p className="tagline">Work backwards from your eating time to a full cooking runsheet</p>
       </header>
 
@@ -431,7 +431,7 @@ export default function Home() {
                               updateStepOffset(dish.id, step.id, isNaN(v) ? 0 : Math.max(0, v));
                             }}
                           />
-                          <span>min before</span>
+                          <span>min</span>
                         </div>
                         <button className="btn-danger-ghost" title="Remove step" onClick={() => removeStep(dish.id, step.id)}>
                           ✕

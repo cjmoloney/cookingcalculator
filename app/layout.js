@@ -1,9 +1,9 @@
-import { Fraunces, Inter } from "next/font/google";
+import { Archivo, Inter } from "next/font/google";
 import "./globals.css";
 
-const fraunces = Fraunces({
+const archivo = Archivo({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: ["700", "800", "900"],
   variable: "--font-heading",
   display: "swap"
 });
@@ -16,7 +16,7 @@ const inter = Inter({
 });
 
 export const metadata = {
-  title: "Dinner Countdown",
+  title: "Plan my cook",
   description: "Work backwards from your eating time to a full cooking runsheet."
 };
 
@@ -27,7 +27,7 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`${fraunces.variable} ${inter.variable}`}>
+    <html lang="en" className={`${archivo.variable} ${inter.variable}`}>
       <body>{children}</body>
     </html>
   );
