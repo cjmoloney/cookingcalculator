@@ -8,7 +8,7 @@ Type or say what you're cooking (e.g. "roast lamb", "apple pie"), pick when you 
 2. Go to **Settings → API Keys → Create Key**.
 3. Copy the key (starts with `sk-ant-...`). You'll need billing set up on the account — usage here is tiny; each dish lookup costs a small fraction of a cent since it uses the cheap Haiku model.
    
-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
+
 
 ## 2. Run it locally (optional, to try before deploying)
 
